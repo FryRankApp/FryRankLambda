@@ -44,6 +44,8 @@ public class Constants {
     public static final String IS_REVIEW_KEY = "isReview";
     public static final String IS_REVIEW_VALUE = "true";
     public static final String TAGS_KEY = "tags";
+    public static final String BODY_EMBEDDING_KEY = "bodyEmbedding";
+    public static final String EMBED_ELIGIBLE_KEY = "embedEligible";
 
     // DynamoDB Ranking table identifiers
     public static final String REVIEW_IDENTIFIER_PREFIX = "REVIEW:";
