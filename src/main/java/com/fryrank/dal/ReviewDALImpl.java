@@ -15,9 +15,17 @@ import com.fryrank.model.ReviewFilter;
 import com.fryrank.model.enums.ReactionAction;
 import com.fryrank.model.enums.ReactionType;
 import com.fryrank.model.exceptions.NotFoundException;
+import com.fryrank.validator.ReviewValidator;
+import com.google.gson.Gson;
+import com.google.gson.JsonArray;
+import com.google.gson.JsonObject;
 import lombok.NonNull;
 import lombok.extern.log4j.Log4j2;
 import org.springframework.stereotype.Repository;
+import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
+import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest;
@@ -53,7 +61,9 @@ import static com.fryrank.Constants.ACCOUNT_ID_KEY;
 import static com.fryrank.Constants.ACCOUNT_ID_TIME_INDEX;
 import static com.fryrank.Constants.AGGREGATE_IDENTIFIER;
 import static com.fryrank.Constants.AVERAGE_SCORE_KEY;
+import static com.fryrank.Constants.BODY_EMBEDDING_KEY;
 import static com.fryrank.Constants.BODY_KEY;
+import static com.fryrank.Constants.EMBED_MIN_SCORE;
 import static com.fryrank.Constants.HEART_KEY;
 import static com.fryrank.Constants.IDENTIFIER_KEY;
 import static com.fryrank.Constants.ISO_DATE_TIME;
@@ -72,6 +82,9 @@ import static com.fryrank.Constants.SCORE_KEY;
 import static com.fryrank.Constants.TAGS_KEY;
 import static com.fryrank.Constants.THUMBS_DOWN_KEY;
 import static com.fryrank.Constants.THUMBS_UP_KEY;
+import static com.fryrank.Constants.TITAN_EMBED_BODY_CHAR_LIMIT;
+import static com.fryrank.Constants.TITAN_EMBED_DIMENSIONS;
+import static com.fryrank.Constants.TITAN_EMBED_MODEL_ID;
 import static com.fryrank.Constants.TITLE_KEY;
 import static com.fryrank.Constants.VIEWER_ACCOUNT_ID_KEY;
 import static com.fryrank.Constants.USERNAME_KEY;
@@ -101,9 +114,19 @@ public class ReviewDALImpl implements ReviewDAL {
     private static final int MAX_PUT_REACTION_RETRIES = 5;
 
     private final DynamoDbClient dynamoDb;
+    private final BedrockRuntimeClient bedrockRuntime;
+    private final ReviewValidator reviewValidator;
+    private final Gson gson;
 
     public ReviewDALImpl(final DynamoDbClient dynamoDb) {
+        this(dynamoDb, null);
+    }
+
+    public ReviewDALImpl(final DynamoDbClient dynamoDb, final BedrockRuntimeClient bedrockRuntime) {
         this.dynamoDb = dynamoDb;
+        this.bedrockRuntime = bedrockRuntime;
+        this.reviewValidator = new ReviewValidator();
+        this.gson = new Gson();
     }
 
     @Override
@@ -322,6 +345,10 @@ public class ReviewDALImpl implements ReviewDAL {
 
         // Use transactional write with optimistic locking retries
         addReviewWithTransactionalAggregate(restaurantId, reviewItem, review.getScore());
+        if (review.getScore() >= EMBED_MIN_SCORE
+                && reviewValidator.validateBodyLength(review)) {
+            toBodyEmbedding(restaurantId, identifier, review);
+        }
 
         // Return the review with the generated reviewId
         final String reviewId = toPublicReviewId(review.getRestaurantId(), identifier);
@@ -335,6 +362,65 @@ public class ReviewDALImpl implements ReviewDAL {
                 .accountId(review.getAccountId())
                 .tags(review.getTags())
                 .build();
+    }
+
+    /**
+     * Titan embed on the already-saved REVIEW item. Skip if score &lt; 7 or body too short.
+     * Failure here must not fail the POST — the review row already exists.
+     */
+    private void toBodyEmbedding(final String restaurantId, final String identifier, final Review review) {
+        if (bedrockRuntime == null) {
+            return;
+        }
+
+        try {
+            final List<AttributeValue> embedding = invokeTitanEmbedding(buildEmbedInputText(review));
+            dynamoDb.updateItem(UpdateItemRequest.builder()
+                    .tableName(RANKINGS_TABLE_NAME)
+                    .key(Map.of(
+                            RESTAURANT_ID_KEY, AttributeValue.builder().s(restaurantId).build(),
+                            IDENTIFIER_KEY, AttributeValue.builder().s(identifier).build()
+                    ))
+                    .updateExpression("SET #be = :v")
+                    .expressionAttributeNames(Map.of("#be", BODY_EMBEDDING_KEY))
+                    .expressionAttributeValues(Map.of(
+                            ":v", AttributeValue.builder().l(embedding).build()
+                    ))
+                    .build());
+        } catch (Exception e) {
+            log.error("Failed to store body embedding for restaurantId: {} identifier: {}",
+                    restaurantId, identifier, e);
+        }
+    }
+
+    private static String buildEmbedInputText(final Review review) {
+        final String title = review.getTitle() == null ? "" : review.getTitle();
+        final String body = review.getBody() == null ? "" : review.getBody();
+        final String trimmedBody = body.length() > TITAN_EMBED_BODY_CHAR_LIMIT
+                ? body.substring(0, TITAN_EMBED_BODY_CHAR_LIMIT)
+                : body;
+        return (title + " " + trimmedBody).trim();
+    }
+
+    private List<AttributeValue> invokeTitanEmbedding(final String inputText) {
+        final JsonObject payload = new JsonObject();
+        payload.addProperty("inputText", inputText);
+        payload.addProperty("dimensions", TITAN_EMBED_DIMENSIONS);
+        payload.addProperty("normalize", true);
+
+        final InvokeModelResponse response = bedrockRuntime.invokeModel(InvokeModelRequest.builder()
+                .modelId(TITAN_EMBED_MODEL_ID)
+                .contentType("application/json")
+                .accept("application/json")
+                .body(SdkBytes.fromUtf8String(gson.toJson(payload)))
+                .build());
+
+        final JsonObject bodyJson = gson.fromJson(response.body().asUtf8String(), JsonObject.class);
+        final JsonArray embedding = bodyJson.getAsJsonArray("embedding");
+        final List<AttributeValue> values = new ArrayList<>();
+        embedding.forEach(element ->
+                values.add(AttributeValue.builder().n(Double.toString(element.getAsDouble())).build()));
+        return values;
     }
 
     private static AttributeValue zeroReactionCountsAttribute() {
@@ -605,7 +691,7 @@ public class ReviewDALImpl implements ReviewDAL {
         final ReactionCounts counts = mapReactionCountsOrZero(reviewItem);
 
         final Map<String, AttributeValue> reactionKey = buildReactionKey(viewerAccountId, reviewId);
-        final MyReactions previousReactions = loadViewerMyReactions(reactionKey);
+        final MyReactions previousReactions = loadViewerMyReactions(reactionKey);//up, down up
 
         final boolean requestedOn = action == ReactionAction.ADD;
         if (reactionFlag(previousReactions, reactionType) == requestedOn) {

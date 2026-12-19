@@ -53,9 +53,10 @@ dependencies {
     implementation("com.google.http-client:google-http-client:2.1.0")
     implementation("com.google.oauth-client:google-oauth-client:1.30.4")
 
-    // AWS DynamoDB
+    // AWS DynamoDB + Bedrock (Titan embeddings)
     implementation(platform("software.amazon.awssdk:bom:2.25.62"))
     implementation("software.amazon.awssdk:dynamodb")
+    implementation("software.amazon.awssdk:bedrockruntime")
     implementation("software.amazon.awssdk:regions")
 
     implementation("com.amazonaws:aws-xray-recorder-sdk-aws-sdk-v2:2.15.0")

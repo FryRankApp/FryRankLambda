@@ -17,6 +17,7 @@ import com.google.api.client.json.gson.GsonFactory;
 import com.google.gson.Gson;
 import dagger.Module;
 import dagger.Provides;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 
 import javax.inject.Named;
@@ -59,8 +60,8 @@ public class AppModule {
 
     @Provides
     @Singleton
-    static ReviewDALImpl reviewDAL(DynamoDbClient dynamoDbClient) {
-        return new ReviewDALImpl(dynamoDbClient);
+    static ReviewDALImpl reviewDAL(DynamoDbClient dynamoDbClient, BedrockRuntimeClient bedrockRuntimeClient) {
+        return new ReviewDALImpl(dynamoDbClient, bedrockRuntimeClient);
     }
 
     @Provides

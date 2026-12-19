@@ -11,6 +11,10 @@ import org.mockito.ArgumentCaptor;
 import org.mockito.InjectMocks;
 import org.mockito.Mock;
 import org.mockito.junit.jupiter.MockitoExtension;
+import software.amazon.awssdk.core.SdkBytes;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
+import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelRequest;
+import software.amazon.awssdk.services.bedrockruntime.model.InvokeModelResponse;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.dynamodb.model.AttributeValue;
 import software.amazon.awssdk.services.dynamodb.model.BatchGetItemRequest;
@@ -26,6 +30,7 @@ import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
+import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.util.ArrayList;
 import java.util.HashMap;
@@ -35,10 +40,12 @@ import java.util.Map;
 import static com.fryrank.Constants.ACCOUNT_ID_KEY;
 import static com.fryrank.Constants.ACCOUNT_ID_TIME_INDEX;
 import static com.fryrank.Constants.AVERAGE_SCORE_KEY;
+import static com.fryrank.Constants.BODY_EMBEDDING_KEY;
 import static com.fryrank.Constants.BODY_KEY;
 import static com.fryrank.Constants.IDENTIFIER_KEY;
 import static com.fryrank.Constants.ISO_DATE_TIME;
 import static com.fryrank.Constants.ISO_DATE_TIME_KEY;
+import static com.fryrank.Constants.RANKINGS_TABLE_NAME;
 import static com.fryrank.Constants.RESTAURANT_ID_KEY;
 import static com.fryrank.Constants.REVIEW_COUNT_KEY;
 import static com.fryrank.Constants.REVIEW_IDENTIFIER_PREFIX;
@@ -56,6 +63,7 @@ import static com.fryrank.TestConstants.TEST_REVIEWS;
 import static com.fryrank.TestConstants.TEST_REVIEW_1;
 import static com.fryrank.TestConstants.TEST_TAG_1;
 import static com.fryrank.TestConstants.TEST_TAGS;
+import static com.fryrank.TestConstants.TEST_TITLE_1;
 import static org.junit.jupiter.api.Assertions.assertEquals;
 import static org.junit.jupiter.api.Assertions.assertFalse;
 import static org.junit.jupiter.api.Assertions.assertNotNull;
@@ -71,6 +79,9 @@ import static org.mockito.Mockito.when;
 public class ReviewDALTests {
     @Mock
     DynamoDbClient dynamoDb;
+
+    @Mock
+    BedrockRuntimeClient bedrockRuntime;
 
     @InjectMocks
     ReviewDALImpl reviewDAL;
@@ -1251,6 +1262,37 @@ public class ReviewDALTests {
         assertEquals(TEST_TAGS,
                 persisted.get(TAGS_KEY).l().stream().map(AttributeValue::s).toList());
         assertEquals(TEST_TAGS, returned.getTags());
+    }
+
+    @Test
+    public void testAddNewReview_scoreAtLeastSeven_writesBodyEmbedding() {
+        when(dynamoDb.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(Map.of()).build());
+        when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenReturn(TransactWriteItemsResponse.builder().build());
+        when(bedrockRuntime.invokeModel(any(InvokeModelRequest.class)))
+                .thenReturn(InvokeModelResponse.builder()
+                        .body(SdkBytes.fromUtf8String("{\"embedding\":[0.12,-0.03]}"))
+                        .build());
+
+        Review eligible = Review.builder()
+                .restaurantId(TEST_RESTAURANT_ID)
+                .score(7.0)
+                .title(TEST_TITLE_1)
+                .body("crispy salty golden fries")
+                .isoDateTime(TEST_ISO_DATE_TIME_1)
+                .accountId(TEST_ACCOUNT_ID)
+                .build();
+
+        reviewDAL.addNewReview(eligible);
+
+        ArgumentCaptor<UpdateItemRequest> updateCaptor = ArgumentCaptor.forClass(UpdateItemRequest.class);
+        verify(dynamoDb).updateItem(updateCaptor.capture());
+        UpdateItemRequest update = updateCaptor.getValue();
+        assertEquals(RANKINGS_TABLE_NAME, update.tableName());
+        assertEquals(BODY_EMBEDDING_KEY, update.expressionAttributeNames().get("#be"));
+        assertEquals(List.of("0.12", "-0.03"),
+                update.expressionAttributeValues().get(":v").l().stream().map(AttributeValue::n).toList());
     }
 
     @Test

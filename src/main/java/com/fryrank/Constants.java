@@ -46,6 +46,10 @@ public class Constants {
     public static final String TAGS_KEY = "tags";
     public static final String BODY_EMBEDDING_KEY = "bodyEmbedding";
     public static final String EMBED_ELIGIBLE_KEY = "embedEligible";
+    public static final String TITAN_EMBED_MODEL_ID = "amazon.titan-embed-text-v2:0";
+    public static final int TITAN_EMBED_DIMENSIONS = 256;
+    public static final int TITAN_EMBED_BODY_CHAR_LIMIT = 500;
+    public static final double EMBED_MIN_SCORE = 7.0;
 
     // DynamoDB Ranking table identifiers
     public static final String REVIEW_IDENTIFIER_PREFIX = "REVIEW:";

@@ -5,6 +5,7 @@ import dagger.Module;
 import dagger.Provides;
 import software.amazon.awssdk.core.client.config.ClientOverrideConfiguration;
 import software.amazon.awssdk.regions.Region;
+import software.amazon.awssdk.services.bedrockruntime.BedrockRuntimeClient;
 import software.amazon.awssdk.services.dynamodb.DynamoDbClient;
 import software.amazon.awssdk.services.ssm.SsmClient;
 
@@ -36,6 +37,14 @@ public class AwsModule {
     @Singleton
     static SsmClient ssmClient(Region region) {
         return SsmClient.builder()
+                .region(region)
+                .build();
+    }
+
+    @Provides
+    @Singleton
+    static BedrockRuntimeClient bedrockRuntimeClient(Region region) {
+        return BedrockRuntimeClient.builder()
                 .region(region)
                 .build();
     }

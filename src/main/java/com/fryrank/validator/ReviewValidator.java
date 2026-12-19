@@ -81,7 +81,7 @@ public class ReviewValidator implements Validator {
     // Embed path only (P3): score >= 7 first, then this, then Titan. Does not reject POST.
     public boolean validateBodyLength(Review review) {
         final String body = review.getBody();
-        if (body == null || body.length() > 2000) {
+        if (body.isEmpty() || body.length() > 2000) {
             return false;
         }
         final int words = body.trim().isEmpty() ? 0 : body.trim().split("\\s+").length;
