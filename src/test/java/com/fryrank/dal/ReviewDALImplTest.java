@@ -27,6 +27,8 @@ import static com.fryrank.Constants.BODY_KEY;
 import static com.fryrank.Constants.HEART_KEY;
 import static com.fryrank.Constants.IDENTIFIER_KEY;
 import static com.fryrank.Constants.RANKINGS_TABLE_NAME;
+import static com.fryrank.Constants.RECOMMENDED_AT_KEY;
+import static com.fryrank.Constants.RECOMMENDED_PLACE_IDS_KEY;
 import static com.fryrank.Constants.REACTIONS_TABLE_NAME;
 import static com.fryrank.Constants.REACTION_COUNTS_KEY;
 import static com.fryrank.Constants.REVIEW_ID_KEY;
@@ -366,7 +368,31 @@ class ReviewDALImplTest {
         GetRecommendedRestaurantsOutput output = dal.getRecommendedRestaurants(REVIEW_ID);
 
         assertEquals(List.of("shakeshack", "innout"), output.getRestaurantIds());
-        verify(dynamoDb).updateItem(any(UpdateItemRequest.class));
+        verify(dynamoDb, times(2)).updateItem(any(UpdateItemRequest.class));
+    }
+
+    @Test
+    void getRecommendedRestaurants_freshCache_skipsSearchAndCounter() {
+        Map<String, AttributeValue> source = rankingReviewLegacyRowWithoutReactionCounts();
+        source.put(BODY_EMBEDDING_KEY, AttributeValue.builder()
+                .l(AttributeValue.builder().n("0.12").build())
+                .build());
+        source.put(RECOMMENDED_PLACE_IDS_KEY, AttributeValue.builder()
+                .l(List.of(
+                        AttributeValue.builder().s("shakeshack").build(),
+                        AttributeValue.builder().s("innout").build()
+                ))
+                .build());
+        source.put(RECOMMENDED_AT_KEY, AttributeValue.builder().s(java.time.Instant.now().toString()).build());
+
+        when(dynamoDb.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(source).build());
+
+        GetRecommendedRestaurantsOutput output = dal.getRecommendedRestaurants(REVIEW_ID);
+
+        assertEquals(List.of("shakeshack", "innout"), output.getRestaurantIds());
+        verify(dynamoDb, never()).searchVectors(any(SearchVectorsRequest.class));
+        verify(dynamoDb, never()).updateItem(any(UpdateItemRequest.class));
     }
 
     private static SearchResultItem searchHit(String restaurantId, List<String> tags) {

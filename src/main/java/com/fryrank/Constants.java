@@ -85,6 +85,9 @@ public class Constants {
     public static final String REVIEW_BODY_EMBEDDING_INDEX = "review-body-embedding-index";
     public static final int SEARCH_VECTORS_TOP_K = 3;
     public static final int RECOMMENDED_RESTAURANT_LIMIT = 3;
+    public static final String RECOMMENDED_PLACE_IDS_KEY = "recommendedPlaceIds";
+    public static final String RECOMMENDED_AT_KEY = "recommendedAt";
+    public static final int RECOMMENDATION_CACHE_DAYS = 30;
 
     // Handler class names
     public static final String ADD_NEW_REVIEW_HANDLER = "AddNewReviewForRestaurantHandler";

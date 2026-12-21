@@ -53,8 +53,11 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.Duration;
+import java.time.Instant;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
+import java.time.format.DateTimeParseException;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashMap;
@@ -83,7 +86,10 @@ import static com.fryrank.Constants.RANKINGS_TABLE_NAME;
 import static com.fryrank.Constants.REACTIONS_TABLE_NAME;
 import static com.fryrank.Constants.REACTION_COUNTS_KEY;
 import static com.fryrank.Constants.RECENT_REVIEWS_INDEX;
+import static com.fryrank.Constants.RECOMMENDED_AT_KEY;
+import static com.fryrank.Constants.RECOMMENDED_PLACE_IDS_KEY;
 import static com.fryrank.Constants.RECOMMENDED_RESTAURANT_LIMIT;
+import static com.fryrank.Constants.RECOMMENDATION_CACHE_DAYS;
 import static com.fryrank.Constants.RESTAURANT_ID_KEY;
 import static com.fryrank.Constants.REVIEW_BODY_EMBEDDING_INDEX;
 import static com.fryrank.Constants.SEARCH_VECTORS_TOP_K;
@@ -276,14 +282,20 @@ public class ReviewDALImpl implements ReviewDAL {
         if (sourceItem == null) {
             return new GetRecommendedRestaurantsOutput(List.of());
         }
-        if (!tryIncrementVectorOps()) {
+
+        final GetRecommendedRestaurantsOutput cached = readFreshRecommendations(sourceItem); //check cache first
+        if (cached != null) {
+            return cached;
+        }
+
+        if (!tryIncrementVectorOps()) { //check hit capacity counter
             return new GetRecommendedRestaurantsOutput(List.of());
         }
 
         final String sourceRestaurantId = getStringAttribute(sourceItem, RESTAURANT_ID_KEY);
         final AttributeValue embeddingAttr = sourceItem.get(BODY_EMBEDDING_KEY);
-
-        final SearchVectorsResponse searchResponse = dynamoDb.searchVectors(SearchVectorsRequest.builder()
+       
+        final SearchVectorsResponse searchResponse = dynamoDb.searchVectors(SearchVectorsRequest.builder() //call search
                 .tableName(RANKINGS_TABLE_NAME)
                 .indexName(REVIEW_BODY_EMBEDDING_INDEX)
                 .searchVector(embeddingAttr.l())
@@ -291,7 +303,53 @@ public class ReviewDALImpl implements ReviewDAL {
                 .projectionExpression("restaurantId, score, tags, title")
                 .build());
 
-        return pickRecommendedRestaurantIds(sourceItem, sourceRestaurantId, searchResponse);
+        final GetRecommendedRestaurantsOutput output =
+                pickRecommendedRestaurantIds(sourceItem, sourceRestaurantId, searchResponse); //filter dedup restaurantId's with common tags
+        if (!output.getRestaurantIds().isEmpty()) {
+            storeRecommendedRestaurants(reviewId, output.getRestaurantIds()); //store in cache
+        }
+        return output;
+    }
+
+    /** Cached 3 Place IDs if recommendedAt is within 30 days. Otherwise null. */
+    private GetRecommendedRestaurantsOutput readFreshRecommendations(Map<String, AttributeValue> sourceItem) {
+        final String recommendedAt = getStringAttribute(sourceItem, RECOMMENDED_AT_KEY);
+        final List<String> placeIds = getStringListAttribute(sourceItem, RECOMMENDED_PLACE_IDS_KEY);
+        if (recommendedAt == null || placeIds == null || placeIds.isEmpty()) {
+            return null;
+        }
+        try {
+            final Instant cachedAt = Instant.parse(recommendedAt);
+            if (cachedAt.isBefore(Instant.now().minus(Duration.ofDays(RECOMMENDATION_CACHE_DAYS)))) {
+                return null;
+            }
+        } catch (DateTimeParseException e) {
+            return null;
+        }
+        return new GetRecommendedRestaurantsOutput(placeIds);
+    }
+
+    private void storeRecommendedRestaurants(String reviewId, List<String> restaurantIds) {
+        final String[] keyParts = toReviewKeyParts(reviewId);
+        final List<AttributeValue> placeIds = restaurantIds.stream()
+                .map(id -> AttributeValue.builder().s(id).build())
+                .collect(Collectors.toList());
+        dynamoDb.updateItem(UpdateItemRequest.builder()
+                .tableName(RANKINGS_TABLE_NAME)
+                .key(Map.of(
+                        RESTAURANT_ID_KEY, AttributeValue.builder().s(keyParts[0]).build(),
+                        IDENTIFIER_KEY, AttributeValue.builder().s(keyParts[1]).build()
+                ))
+                .updateExpression("SET #ids = :ids, #at = :at")
+                .expressionAttributeNames(Map.of(
+                        "#ids", RECOMMENDED_PLACE_IDS_KEY,
+                        "#at", RECOMMENDED_AT_KEY
+                ))
+                .expressionAttributeValues(Map.of(
+                        ":ids", AttributeValue.builder().l(placeIds).build(),
+                        ":at", AttributeValue.builder().s(Instant.now().toString()).build()
+                ))
+                .build());
     }
 
     /** Rerank SearchVectors hits by shared tags, drop the source restaurant, keep 3 Place IDs. */
