@@ -6,6 +6,7 @@ import com.fryrank.model.AggregateReviewInformation;
 import com.fryrank.model.DeleteReviewRequest;
 import com.fryrank.model.GetAggregateReviewInformationOutput;
 import com.fryrank.model.GetAllReviewsOutput;
+import com.fryrank.model.GetRecommendedRestaurantsOutput;
 import com.fryrank.model.MyReactions;
 import com.fryrank.model.PublicUserMetadata;
 import com.fryrank.model.PutReactionResult;
@@ -39,6 +40,9 @@ import software.amazon.awssdk.services.dynamodb.model.DeleteItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.PutItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryRequest;
 import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
+import software.amazon.awssdk.services.dynamodb.model.SearchResultItem;
+import software.amazon.awssdk.services.dynamodb.model.SearchVectorsRequest;
+import software.amazon.awssdk.services.dynamodb.model.SearchVectorsResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItem;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
@@ -52,11 +56,15 @@ import java.nio.charset.StandardCharsets;
 import java.time.YearMonth;
 import java.time.ZoneOffset;
 import java.util.ArrayList;
+import java.util.Comparator;
 import java.util.HashMap;
+import java.util.HashSet;
+import java.util.LinkedHashSet;
 import java.util.List;
 import java.util.Map;
 import java.util.Objects;
 import java.util.Optional;
+import java.util.Set;
 import java.util.stream.Collectors;
 
 import static com.fryrank.Constants.ACCOUNT_ID_KEY;
@@ -75,7 +83,10 @@ import static com.fryrank.Constants.RANKINGS_TABLE_NAME;
 import static com.fryrank.Constants.REACTIONS_TABLE_NAME;
 import static com.fryrank.Constants.REACTION_COUNTS_KEY;
 import static com.fryrank.Constants.RECENT_REVIEWS_INDEX;
+import static com.fryrank.Constants.RECOMMENDED_RESTAURANT_LIMIT;
 import static com.fryrank.Constants.RESTAURANT_ID_KEY;
+import static com.fryrank.Constants.REVIEW_BODY_EMBEDDING_INDEX;
+import static com.fryrank.Constants.SEARCH_VECTORS_TOP_K;
 import static com.fryrank.Constants.RESTAURANT_ID_TIME_INDEX;
 import static com.fryrank.Constants.REVIEW_COUNT_KEY;
 import static com.fryrank.Constants.REVIEW_IDENTIFIER_PREFIX;
@@ -233,6 +244,105 @@ public class ReviewDALImpl implements ReviewDAL {
 
         final QueryResponse response = dynamoDb.query(request);
         return mapItemsToReviewsWithUserMetadata(response.items(), null);
+    }
+
+    /** Load the source REVIEW if it exists and has a bodyEmbedding. Otherwise null. */
+    private Map<String, AttributeValue> validateSearch(@NonNull final String reviewId) {
+        final String[] keyParts = toReviewKeyParts(reviewId);
+        final Map<String, AttributeValue> sourceItem = dynamoDb.getItem(GetItemRequest.builder()
+                .tableName(RANKINGS_TABLE_NAME)
+                .key(Map.of(
+                        RESTAURANT_ID_KEY, AttributeValue.builder().s(keyParts[0]).build(),
+                        IDENTIFIER_KEY, AttributeValue.builder().s(keyParts[1]).build()
+                ))
+                .build()).item();
+
+        if (sourceItem == null || sourceItem.isEmpty()) {
+            return null;
+        }
+
+        final AttributeValue embeddingAttr = sourceItem.get(BODY_EMBEDDING_KEY);
+        if (embeddingAttr == null || !embeddingAttr.hasL() || embeddingAttr.l().isEmpty()) {
+            return null;
+        }
+        return sourceItem;
+    }
+
+    @Override
+    public GetRecommendedRestaurantsOutput getRecommendedRestaurants(@NonNull final String reviewId) {
+        log.info("Searching similar restaurants for reviewId: {}", reviewId);
+
+        final Map<String, AttributeValue> sourceItem = validateSearch(reviewId);
+        if (sourceItem == null) {
+            return new GetRecommendedRestaurantsOutput(List.of());
+        }
+        if (!tryIncrementVectorOps()) {
+            return new GetRecommendedRestaurantsOutput(List.of());
+        }
+
+        final String sourceRestaurantId = getStringAttribute(sourceItem, RESTAURANT_ID_KEY);
+        final AttributeValue embeddingAttr = sourceItem.get(BODY_EMBEDDING_KEY);
+
+        final SearchVectorsResponse searchResponse = dynamoDb.searchVectors(SearchVectorsRequest.builder()
+                .tableName(RANKINGS_TABLE_NAME)
+                .indexName(REVIEW_BODY_EMBEDDING_INDEX)
+                .searchVector(embeddingAttr.l())
+                .topK(SEARCH_VECTORS_TOP_K)
+                .projectionExpression("restaurantId, score, tags, title")
+                .build());
+
+        return pickRecommendedRestaurantIds(sourceItem, sourceRestaurantId, searchResponse);
+    }
+
+    /** Rerank SearchVectors hits by shared tags, drop the source restaurant, keep 3 Place IDs. */
+    private GetRecommendedRestaurantsOutput pickRecommendedRestaurantIds(
+            Map<String, AttributeValue> sourceItem,
+            String sourceRestaurantId,
+            SearchVectorsResponse searchResponse
+    ) {
+        final Set<String> sourceTags = new HashSet<>();
+        final List<String> sourceTagList = getStringListAttribute(sourceItem, TAGS_KEY);
+        if (sourceTagList != null) {
+            sourceTags.addAll(sourceTagList);
+        }
+
+        final List<SearchResultItem> ranked = searchResponse.searchResults() == null
+                ? new ArrayList<>()
+                : new ArrayList<>(searchResponse.searchResults());
+        ranked.sort(Comparator.comparingInt((SearchResultItem hit) ->
+                -sharedTagCount(sourceTags, hit.item() == null
+                        ? null
+                        : getStringListAttribute(hit.item(), TAGS_KEY))));
+
+        final LinkedHashSet<String> restaurantIds = new LinkedHashSet<>();
+        for (SearchResultItem hit : ranked) {
+            if (hit.item() == null) {
+                continue;
+            }
+            final String restaurantId = getStringAttribute(hit.item(), RESTAURANT_ID_KEY);
+            if (restaurantId == null || restaurantId.equals(sourceRestaurantId)) {
+                continue;
+            }
+            restaurantIds.add(restaurantId);
+            if (restaurantIds.size() == RECOMMENDED_RESTAURANT_LIMIT) {
+                break;
+            }
+        }
+
+        return new GetRecommendedRestaurantsOutput(new ArrayList<>(restaurantIds));
+    }
+
+    private static int sharedTagCount(Set<String> sourceTags, List<String> hitTags) {
+        if (sourceTags.isEmpty() || hitTags == null || hitTags.isEmpty()) {
+            return 0;
+        }
+        int shared = 0;
+        for (String tag : hitTags) {
+            if (sourceTags.contains(tag)) {
+                shared++;
+            }
+        }
+        return shared;
     }
 
     /**

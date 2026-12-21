@@ -4,6 +4,7 @@ import com.fryrank.model.AggregateReviewFilter;
 import com.fryrank.model.DeleteReviewRequest;
 import com.fryrank.model.GetAggregateReviewInformationOutput;
 import com.fryrank.model.GetAllReviewsOutput;
+import com.fryrank.model.GetRecommendedRestaurantsOutput;
 import com.fryrank.model.PutReactionResult;
 import com.fryrank.model.Review;
 import com.fryrank.model.ReviewFilter;
@@ -19,6 +20,8 @@ public interface ReviewDAL {
     GetAllReviewsOutput getAllReviewsByAccountId(final String accountId, final Integer limit, final String cursor, final ReviewFilter filter);
 
     GetAllReviewsOutput getRecentReviews(final Integer count, final ReviewFilter filter);
+
+    GetRecommendedRestaurantsOutput getRecommendedRestaurants(final String reviewId);
 
     /**
      * Batch-loads the viewer's reaction rows and fills {@link Review#getMyReactions()} on each review.

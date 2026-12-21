@@ -82,6 +82,9 @@ public class Constants {
     public static final String RESTAURANT_ID_TIME_INDEX = "restaurantId-time-index";
     public static final String ACCOUNT_ID_TIME_INDEX = "accountId-time-index";
     public static final String RECENT_REVIEWS_INDEX = "recent-reviews-index";
+    public static final String REVIEW_BODY_EMBEDDING_INDEX = "review-body-embedding-index";
+    public static final int SEARCH_VECTORS_TOP_K = 3;
+    public static final int RECOMMENDED_RESTAURANT_LIMIT = 3;
 
     // Handler class names
     public static final String ADD_NEW_REVIEW_HANDLER = "AddNewReviewForRestaurantHandler";

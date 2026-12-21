@@ -84,10 +84,9 @@ public class ReviewDomain {
         return reviewDAL.getRecentReviews(count, filter);
     }
 
-    /** G1 stub: SearchVectors + cache come next. Empty list is valid OpenAPI output. */
     public GetRecommendedRestaurantsOutput getRecommendedRestaurants(@NonNull final String reviewId) {
         log.info("Getting recommended restaurants for reviewId: {}", reviewId);
-        return new GetRecommendedRestaurantsOutput(List.of());
+        return reviewDAL.getRecommendedRestaurants(reviewId);
     }
 
     public GetAggregateReviewInformationOutput getAggregateReviewInformationForRestaurants(
