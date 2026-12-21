@@ -50,6 +50,9 @@ public class Constants {
     public static final int TITAN_EMBED_DIMENSIONS = 256;
     public static final int TITAN_EMBED_BODY_CHAR_LIMIT = 500;
     public static final double EMBED_MIN_SCORE = 7.0;
+    public static final String VECTOR_OPS_PK = "VECTOR_OPS";
+    public static final String VECTOR_OPS_COUNT_KEY = "count";
+    public static final int VECTOR_OPS_MONTHLY_CAP = 1000;
 
     // DynamoDB Ranking table identifiers
     public static final String REVIEW_IDENTIFIER_PREFIX = "REVIEW:";

@@ -30,6 +30,7 @@ import software.amazon.awssdk.services.dynamodb.model.QueryResponse;
 import software.amazon.awssdk.services.dynamodb.model.TransactionCanceledException;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsRequest;
 import software.amazon.awssdk.services.dynamodb.model.TransactWriteItemsResponse;
+import software.amazon.awssdk.services.dynamodb.model.ConditionalCheckFailedException;
 import software.amazon.awssdk.services.dynamodb.model.UpdateItemRequest;
 
 import java.util.ArrayList;
@@ -52,6 +53,7 @@ import static com.fryrank.Constants.REVIEW_IDENTIFIER_PREFIX;
 import static com.fryrank.Constants.SCORE_KEY;
 import static com.fryrank.Constants.TAGS_KEY;
 import static com.fryrank.Constants.TITLE_KEY;
+import static com.fryrank.Constants.VECTOR_OPS_PK;
 import static com.fryrank.Constants.TOTAL_SCORE_KEY;
 import static com.fryrank.Constants.USERNAME_KEY;
 import static com.fryrank.Constants.USER_METADATA_TABLE_NAME;
@@ -71,6 +73,7 @@ import static org.junit.jupiter.api.Assertions.assertNull;
 import static org.junit.jupiter.api.Assertions.assertThrows;
 import static org.junit.jupiter.api.Assertions.assertTrue;
 import static org.mockito.ArgumentMatchers.any;
+import static org.mockito.Mockito.never;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -1287,12 +1290,38 @@ public class ReviewDALTests {
         reviewDAL.addNewReview(eligible);
 
         ArgumentCaptor<UpdateItemRequest> updateCaptor = ArgumentCaptor.forClass(UpdateItemRequest.class);
-        verify(dynamoDb).updateItem(updateCaptor.capture());
-        UpdateItemRequest update = updateCaptor.getValue();
-        assertEquals(RANKINGS_TABLE_NAME, update.tableName());
-        assertEquals(BODY_EMBEDDING_KEY, update.expressionAttributeNames().get("#be"));
+        verify(dynamoDb, times(2)).updateItem(updateCaptor.capture());
+        UpdateItemRequest counterUpdate = updateCaptor.getAllValues().get(0);
+        assertEquals(VECTOR_OPS_PK, counterUpdate.key().get(RESTAURANT_ID_KEY).s());
+        UpdateItemRequest embeddingUpdate = updateCaptor.getAllValues().get(1);
+        assertEquals(RANKINGS_TABLE_NAME, embeddingUpdate.tableName());
+        assertEquals(BODY_EMBEDDING_KEY, embeddingUpdate.expressionAttributeNames().get("#be"));
         assertEquals(List.of("0.12", "-0.03"),
-                update.expressionAttributeValues().get(":v").l().stream().map(AttributeValue::n).toList());
+                embeddingUpdate.expressionAttributeValues().get(":v").l().stream().map(AttributeValue::n).toList());
+    }
+
+    @Test
+    public void testAddNewReview_monthlyCapReached_skipsTitan() {
+        when(dynamoDb.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(Map.of()).build());
+        when(dynamoDb.transactWriteItems(any(TransactWriteItemsRequest.class)))
+                .thenReturn(TransactWriteItemsResponse.builder().build());
+        when(dynamoDb.updateItem(any(UpdateItemRequest.class)))
+                .thenThrow(ConditionalCheckFailedException.builder().message("cap").build());
+
+        Review eligible = Review.builder()
+                .restaurantId(TEST_RESTAURANT_ID)
+                .score(7.0)
+                .title(TEST_TITLE_1)
+                .body("crispy salty golden fries")
+                .isoDateTime(TEST_ISO_DATE_TIME_1)
+                .accountId(TEST_ACCOUNT_ID)
+                .build();
+
+        reviewDAL.addNewReview(eligible);
+
+        verify(bedrockRuntime, never()).invokeModel(any(InvokeModelRequest.class));
+        verify(dynamoDb, times(1)).updateItem(any(UpdateItemRequest.class));
     }
 
     @Test

@@ -49,6 +49,8 @@ import java.math.BigDecimal;
 import java.math.RoundingMode;
 import java.net.URLEncoder;
 import java.nio.charset.StandardCharsets;
+import java.time.YearMonth;
+import java.time.ZoneOffset;
 import java.util.ArrayList;
 import java.util.HashMap;
 import java.util.List;
@@ -89,6 +91,9 @@ import static com.fryrank.Constants.TITLE_KEY;
 import static com.fryrank.Constants.VIEWER_ACCOUNT_ID_KEY;
 import static com.fryrank.Constants.USERNAME_KEY;
 import static com.fryrank.Constants.USER_METADATA_TABLE_NAME;
+import static com.fryrank.Constants.VECTOR_OPS_PK;
+import static com.fryrank.Constants.VECTOR_OPS_COUNT_KEY;
+import static com.fryrank.Constants.VECTOR_OPS_MONTHLY_CAP;
 
 @Repository
 @Log4j2
@@ -346,7 +351,8 @@ public class ReviewDALImpl implements ReviewDAL {
         // Use transactional write with optimistic locking retries
         addReviewWithTransactionalAggregate(restaurantId, reviewItem, review.getScore());
         if (review.getScore() >= EMBED_MIN_SCORE
-                && reviewValidator.validateBodyLength(review)) {
+                && reviewValidator.validateBodyLength(review)
+                && tryIncrementVectorOps()) {
             toBodyEmbedding(restaurantId, identifier, review);
         }
 
@@ -362,6 +368,37 @@ public class ReviewDALImpl implements ReviewDAL {
                 .accountId(review.getAccountId())
                 .tags(review.getTags())
                 .build();
+    }
+
+    /**
+     * ADD 1 on VECTOR_OPS / YYYY-MM if count is still under 1000.
+     * Creates the month row on first embed. Cap hit or Dynamo error → skip Titan.
+     */
+    private boolean tryIncrementVectorOps() {
+        final String month = YearMonth.now(ZoneOffset.UTC).toString();
+        try {
+            dynamoDb.updateItem(UpdateItemRequest.builder()
+                    .tableName(RANKINGS_TABLE_NAME)
+                    .key(Map.of(
+                            RESTAURANT_ID_KEY, AttributeValue.builder().s(VECTOR_OPS_PK).build(),
+                            IDENTIFIER_KEY, AttributeValue.builder().s(month).build()
+                    ))
+                    .updateExpression("ADD #c :one")
+                    .conditionExpression("attribute_not_exists(#c) OR #c < :cap")
+                    .expressionAttributeNames(Map.of("#c", VECTOR_OPS_COUNT_KEY))
+                    .expressionAttributeValues(Map.of(
+                            ":one", AttributeValue.builder().n("1").build(),
+                            ":cap", AttributeValue.builder().n(Integer.toString(VECTOR_OPS_MONTHLY_CAP)).build()
+                    ))
+                    .build());
+            return true;
+        } catch (ConditionalCheckFailedException e) {
+            log.info("Vector ops monthly cap reached for {}", month);
+            return false;
+        } catch (Exception e) {
+            log.error("Failed to increment vector ops counter for {}", month, e);
+            return false;
+        }
     }
 
     /**
