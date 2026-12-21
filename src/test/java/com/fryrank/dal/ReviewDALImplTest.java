@@ -1,5 +1,6 @@
 package com.fryrank.dal;
 
+import com.fryrank.model.GetRecommendedRestaurantsOutput;
 import com.fryrank.model.MyReactions;
 import com.fryrank.model.ReactionCounts;
 import com.fryrank.model.Review;
@@ -21,6 +22,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.concurrent.atomic.AtomicInteger;
 
+import static com.fryrank.Constants.BODY_EMBEDDING_KEY;
 import static com.fryrank.Constants.BODY_KEY;
 import static com.fryrank.Constants.HEART_KEY;
 import static com.fryrank.Constants.IDENTIFIER_KEY;
@@ -30,6 +32,7 @@ import static com.fryrank.Constants.REACTION_COUNTS_KEY;
 import static com.fryrank.Constants.REVIEW_ID_KEY;
 import static com.fryrank.Constants.RESTAURANT_ID_KEY;
 import static com.fryrank.Constants.SCORE_KEY;
+import static com.fryrank.Constants.TAGS_KEY;
 import static com.fryrank.Constants.THUMBS_DOWN_KEY;
 import static com.fryrank.Constants.THUMBS_UP_KEY;
 import static com.fryrank.Constants.TITLE_KEY;
@@ -337,6 +340,44 @@ class ReviewDALImplTest {
 
     private static int togglesOn(MyReactions m) {
         return (m.isThumbsUp() ? 1 : 0) + (m.isThumbsDown() ? 1 : 0) + (m.isHeart() ? 1 : 0);
+    }
+
+    @Test
+    void getRecommendedRestaurants_prefersSharedTags_andDropsSource() {
+        Map<String, AttributeValue> source = rankingReviewLegacyRowWithoutReactionCounts();
+        source.put(TAGS_KEY, AttributeValue.builder()
+                .l(AttributeValue.builder().s("Curly").build())
+                .build());
+        source.put(BODY_EMBEDDING_KEY, AttributeValue.builder()
+                .l(AttributeValue.builder().n("0.12").build())
+                .build());
+
+        when(dynamoDb.getItem(any(GetItemRequest.class)))
+                .thenReturn(GetItemResponse.builder().item(source).build());
+        when(dynamoDb.searchVectors(any(SearchVectorsRequest.class)))
+                .thenReturn(SearchVectorsResponse.builder()
+                        .searchResults(
+                                searchHit("rest1", List.of()),
+                                searchHit("innout", List.of()),
+                                searchHit("shakeshack", List.of("Curly"))
+                        )
+                        .build());
+
+        GetRecommendedRestaurantsOutput output = dal.getRecommendedRestaurants(REVIEW_ID);
+
+        assertEquals(List.of("shakeshack", "innout"), output.getRestaurantIds());
+        verify(dynamoDb).updateItem(any(UpdateItemRequest.class));
+    }
+
+    private static SearchResultItem searchHit(String restaurantId, List<String> tags) {
+        Map<String, AttributeValue> item = new HashMap<>();
+        item.put(RESTAURANT_ID_KEY, AttributeValue.builder().s(restaurantId).build());
+        if (!tags.isEmpty()) {
+            item.put(TAGS_KEY, AttributeValue.builder()
+                    .l(tags.stream().map(tag -> AttributeValue.builder().s(tag).build()).toList())
+                    .build());
+        }
+        return SearchResultItem.builder().item(item).score(0.1).build();
     }
 
     private static Map<String, AttributeValue> rankingReviewRowWithZeroCounts() {
