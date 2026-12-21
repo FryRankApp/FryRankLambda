@@ -53,8 +53,8 @@ dependencies {
     implementation("com.google.http-client:google-http-client:2.1.0")
     implementation("com.google.oauth-client:google-oauth-client:1.30.4")
 
-    // AWS DynamoDB + Bedrock (Titan embeddings)
-    implementation(platform("software.amazon.awssdk:bom:2.25.62"))
+    // AWS DynamoDB + Bedrock (Titan embeddings). 2.51+ has SearchVectors.
+    implementation(platform("software.amazon.awssdk:bom:2.51.0"))
     implementation("software.amazon.awssdk:dynamodb")
     implementation("software.amazon.awssdk:bedrockruntime")
     implementation("software.amazon.awssdk:regions")
