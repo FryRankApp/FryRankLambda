@@ -9,7 +9,8 @@ public enum QueryParam {
 	USERNAME("defaultUsername"),
 	LIMIT("limit"),
 	CURSOR("cursor"),
-	TAG("tag");
+	TAG("tag"),
+    REVIEW_ID("reviewId");
 
     private final String value;
 

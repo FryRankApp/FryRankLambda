@@ -13,6 +13,7 @@ import com.fryrank.model.AggregateReviewFilter;
 import com.fryrank.model.DeleteReviewRequest;
 import com.fryrank.model.GetAggregateReviewInformationOutput;
 import com.fryrank.model.GetAllReviewsOutput;
+import com.fryrank.model.GetRecommendedRestaurantsOutput;
 import com.fryrank.model.Review;
 import com.fryrank.model.PutReactionRequest;
 import com.fryrank.model.PutReactionResult;
@@ -81,6 +82,12 @@ public class ReviewDomain {
 
     public GetAllReviewsOutput getRecentReviews(final Integer count, @NonNull final ReviewFilter filter) {
         return reviewDAL.getRecentReviews(count, filter);
+    }
+
+    /** G1 stub: SearchVectors + cache come next. Empty list is valid OpenAPI output. */
+    public GetRecommendedRestaurantsOutput getRecommendedRestaurants(@NonNull final String reviewId) {
+        log.info("Getting recommended restaurants for reviewId: {}", reviewId);
+        return new GetRecommendedRestaurantsOutput(List.of());
     }
 
     public GetAggregateReviewInformationOutput getAggregateReviewInformationForRestaurants(

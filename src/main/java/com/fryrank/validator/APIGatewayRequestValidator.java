@@ -12,6 +12,7 @@ import static com.fryrank.Constants.DELETE_EXISTING_REVIEW_HANDLER;
 import static com.fryrank.Constants.GET_ALL_REVIEWS_HANDLER;
 import static com.fryrank.Constants.GET_AGGREGATE_REVIEW_HANDLER;
 import static com.fryrank.Constants.GET_RECENT_REVIEWS_HANDLER;
+import static com.fryrank.Constants.GET_RECOMMENDED_RESTAURANTS_HANDLER;
 import static com.fryrank.Constants.GET_PUBLIC_USER_METADATA_HANDLER;
 import static com.fryrank.Constants.PUT_PUBLIC_USER_METADATA_HANDLER;
 import static com.fryrank.Constants.PUT_REACTION_HANDLER;
@@ -121,6 +122,10 @@ public class APIGatewayRequestValidator {
             case GET_RECENT_REVIEWS_HANDLER:
                 Map<String, String> recentParams = getQueryParamsFromRequest(request);
                 validateQueryParamExists(recentParams, QueryParam.COUNT);
+                break;
+            case GET_RECOMMENDED_RESTAURANTS_HANDLER:
+                Map<String, String> recommendationParams = getQueryParamsFromRequest(request);
+                validateQueryParamExists(recommendationParams, QueryParam.REVIEW_ID);
                 break;
             case GET_PUBLIC_USER_METADATA_HANDLER:
                 Map<String, String> getMetadataParams = getQueryParamsFromRequest(request);
