@@ -58,6 +58,10 @@ dependencies {
     implementation("software.amazon.awssdk:dynamodb")
     implementation("software.amazon.awssdk:bedrockruntime")
     implementation("software.amazon.awssdk:regions")
+    // Spring Boot 3.2.5 pins HttpClient 5.2.x. SDK 2.51 apache5-client needs these.
+    implementation("org.apache.httpcomponents.client5:httpclient5:5.6.2")
+    implementation("org.apache.httpcomponents.core5:httpcore5:5.4.3")
+    implementation("org.apache.httpcomponents.core5:httpcore5-h2:5.4.3")
 
     implementation("com.amazonaws:aws-xray-recorder-sdk-aws-sdk-v2:2.15.0")
 
@@ -65,6 +69,10 @@ dependencies {
     implementation("com.google.dagger:dagger:2.59.2")
     annotationProcessor("com.google.dagger:dagger-compiler:2.59.2")
 }
+
+// Spring Boot 3.2.5 manages HttpClient 5.2.x. Force the AWS SDK 2.51 versions onto the runtime classpath.
+extra["httpclient5.version"] = "5.6.2"
+extra["httpcore5.version"] = "5.4.3"
 
 // Spring Boot's dependency management pins Kotlin to 1.9.x, but recent Dagger compilers use Kotlin 2.2.x internally.
 // We only need Kotlin on the annotation processor classpath, so keep this override scoped to annotation processing.
